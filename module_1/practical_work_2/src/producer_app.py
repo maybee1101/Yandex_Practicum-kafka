@@ -50,11 +50,12 @@ def produce_message():
             message = Message(order_id = i+random.randint(1, 100),
                               subject=f"Некий предмет заказа {i}", 
                               topic_name=TOPIC_NAME, 
-                              schema_registry_client=SchemaRegistryClient(SCHEMA_REGISTRY_CONFIG),
+                              schema_registry_client=get_schema_registry_client(),
                               avro_schema=AVRO_SCHEMA
                               )
             
             try:
+                logger.info(f"Отправка сообщения: order_id={message.order_id}, subject='{message.subject}'")
                 producer.produce(
                     topic = TOPIC_NAME,
                     key = message.key_int_serialize(),

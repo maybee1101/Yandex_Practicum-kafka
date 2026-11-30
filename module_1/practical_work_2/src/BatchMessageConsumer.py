@@ -18,6 +18,34 @@ def get_schema_registry_client():
 schema_registry_client = get_schema_registry_client()
 
 
+def process_buffer(buffer: list, message_helper: Message):
+    last_offsets = {}
+    for buffered_msg in buffer:
+        try:
+            partition = buffered_msg.partition()
+            offset = buffered_msg.offset()
+            value = message_helper.value_avro_deserialize(buffered_msg.value())
+            if partition not in last_offsets or offset > last_offsets[partition]:
+                last_offsets[partition] = offset
+            logger.info(f"Обработано сообщение: {value}")
+        except Exception as e:
+            logger.error(f"Ошибка при обработке сообщения: {e}")
+            raise e
+
+    tps = [
+        TopicPartition(
+            topic=buffer[0].topic(),
+            partition=partition,
+            offset=offset + 1
+        )
+        for partition, offset in last_offsets.items()
+    ]
+    
+    return tps
+    
+    
+
+
 def BatchMessageConsumer():
     """
     Считывает минимум по 10 сообщений за один цикл обработки,
@@ -48,24 +76,11 @@ def BatchMessageConsumer():
             msg = consumer.poll(timeout=1.0)
 
             if msg is None:
-                # Сообщений нет. Если в буфере что-то накопилось —
-                # обрабатываем неполную пачку, чтобы не держать данные в памяти бесконечно.
                 if buffer:
                     try:
-                        for buffered_msg in buffer:
-                            value = message_helper.value_avro_deserialize(buffered_msg.value())
-                            logger.info(f"Обработано сообщение: {value}")
-
-                        last_msg = buffer[-1]
-                        tp = TopicPartition(
-                            last_msg.topic(),
-                            last_msg.partition(),
-                            last_msg.offset() + 1
-                        )
-                        consumer.commit(offsets=[tp], asynchronous=False)
-                        logger.info(
-                            f"Обработана и закоммичена неполная пачка из {len(buffer)} сообщений."
-                        )
+                        tps=process_buffer(buffer,message_helper)
+                        consumer.commit(offsets=tps, asynchronous=False)
+                        logger.info(f"Обработана и закоммичена неполная пачка из {len(buffer)} сообщений.")
                     except Exception as e:
                         logger.error(f"Ошибка при обработке неполной пачки: {e}. Коммит не выполнен.")
                     finally:
@@ -85,21 +100,8 @@ def BatchMessageConsumer():
             # Как только накопили минимум BATCH_SIZE — обрабатываем пачку
             if len(buffer) >= BATCH_SIZE:
                 try:
-                    for buffered_msg in buffer:
-                        try:
-                            value = message_helper.value_avro_deserialize(buffered_msg.value())
-                            logger.info(f"Обработано сообщение: {value}")
-                        except Exception as e:
-                            logger.error(f"Ошибка при обработке сообщения: {e}")
-                            raise e
-
-                    last_msg = buffer[-1]
-                    tp = TopicPartition(
-                        last_msg.topic(),
-                        last_msg.partition(),
-                        last_msg.offset() + 1
-                    )
-                    consumer.commit(offsets=[tp], asynchronous=False)
+                    tps=process_buffer(buffer,message_helper)
+                    consumer.commit(offsets=tps, asynchronous=False)
                     logger.info(
                         f"Обработана и закоммичена пачка из {len(buffer)} сообщений."
                     )
